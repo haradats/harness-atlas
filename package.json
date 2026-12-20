@@ -1,0 +1,67 @@
+{
+  "name": "harness-atlas",
+  "version": "0.1.0",
+  "description": "Local-first Web UI and CLI to browse, cross-search, project-link, audit disk usage, and safely clean up AI coding harness histories (Claude Code, Codex CLI, Antigravity, Gemini CLI, Cursor, Hermes).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "harness-atlas": "./dist/cli/index.js",
+    "hatlas": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json",
+    "build:web": "vite build",
+    "build": "npm run build:server && npm run build:web",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "vitest run",
+    "start": "node dist/cli/index.js serve",
+    "start:cleanup": "node dist/cli/index.js serve --allow-cleanup",
+    "cli": "tsx src/cli/index.ts",
+    "dev:web": "vite",
+    "dev:server": "tsx watch src/cli/index.ts serve"
+  },
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "gemini-cli",
+    "cursor",
+    "hermes",
+    "session-viewer",
+    "disk-usage",
+    "sqlite-fts5"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/haradats/harness-atlas.git"
+  },
+  "homepage": "https://github.com/haradats/harness-atlas#readme",
+  "dependencies": {
+    "@hono/node-server": "^1.14.0",
+    "commander": "^13.1.0",
+    "hono": "^4.7.0",
+    "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0",
+    "vitest": "^3.1.0"
+  }
+}
