@@ -173,6 +173,9 @@ export interface IndexStatus {
   cacheDbPath: string;
   isIndexing: boolean;
   allowCleanup?: boolean;
+  csrfToken?: string;
+  bindHost?: string;
+  loopbackOnly?: boolean;
   lastIndexedAt?: number;
   totalSessions: number;
   totalMessages: number;
@@ -339,8 +342,56 @@ export interface CleanupHistoryEntry {
   summary: Record<string, unknown>;
 }
 
+let csrfToken: string | undefined;
+
+function readMetaCsrfToken(): string | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const meta = document.querySelector('meta[name="harness-atlas-csrf"]');
+  const value = meta?.getAttribute('content')?.trim();
+  return value || undefined;
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  }
+  return (await res.json()) as T;
+}
+
+async function getCsrfToken(forceRefresh = false): Promise<string> {
+  if (!forceRefresh) {
+    if (csrfToken) return csrfToken;
+    const meta = readMetaCsrfToken();
+    if (meta) {
+      csrfToken = meta;
+      return meta;
+    }
+  }
+  const status = await fetchJson<IndexStatus>('/api/status');
+  if (!status.csrfToken) {
+    throw new Error('Server did not provide a CSRF token');
+  }
+  csrfToken = status.csrfToken;
+  return csrfToken;
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const send = async (token: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Harness-Atlas-Token': token,
+      },
+      body: JSON.stringify(body),
+    });
+
+  let res = await send(await getCsrfToken());
+  if (res.status === 403) {
+    res = await send(await getCsrfToken(true));
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
@@ -401,12 +452,7 @@ export const api = {
   getDisk: (refresh = false) =>
     fetchJson<DiskReport>(`/api/disk${refresh ? '?refresh=1' : ''}`),
 
-  reindex: (force = false) =>
-    fetchJson<{ status: IndexStatus }>('/api/reindex', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force }),
-    }),
+  reindex: (force = false) => postJson<{ status: IndexStatus }>('/api/reindex', { force }),
 
   getCleanupCandidates: () =>
     fetchJson<{
@@ -417,22 +463,13 @@ export const api = {
     }>('/api/cleanup/candidates'),
 
   planCleanup: (candidateIds: string[]) =>
-    fetchJson<CleanupPlan>('/api/cleanup/plan', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ candidateIds }),
-    }),
+    postJson<CleanupPlan>('/api/cleanup/plan', { candidateIds }),
 
   executeCleanup: (params: {
     candidateIds: string[];
     exportSessionsFirst?: boolean;
     exportDir?: string;
-  }) =>
-    fetchJson<CleanupExecuteResult>('/api/cleanup/execute', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
-    }),
+  }) => postJson<CleanupExecuteResult>('/api/cleanup/execute', params),
 
   getSessionExportUrl: (id: string) =>
     `/api/sessions/export?id=${encodeURIComponent(id)}&thinking=1&tools=1`,

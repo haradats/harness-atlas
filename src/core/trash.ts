@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -135,7 +136,7 @@ function moveToWindowsRecycleBin(targetPaths: string[]): Promise<TrashMoveResult
     const script = [
       'Add-Type -AssemblyName Microsoft.VisualBasic',
       '$raw = [Console]::In.ReadToEnd()',
-      '$items = ConvertFrom-Json -InputObject $raw',
+      '$items = @(ConvertFrom-Json -InputObject $raw)',
       '$moved = @()',
       '$failed = @()',
       'foreach ($p in $items) {',
@@ -153,7 +154,7 @@ function moveToWindowsRecycleBin(targetPaths: string[]): Promise<TrashMoveResult
       '    $failed += @{ path = $p; error = $_.Exception.Message }',
       '  }',
       '}',
-      '@{ moved = $moved; failed = $failed } | ConvertTo-Json -Depth 4 -Compress',
+      '@{ moved = @($moved); failed = @($failed) } | ConvertTo-Json -Depth 4 -Compress',
     ].join('; ');
 
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -179,11 +180,19 @@ function moveToWindowsRecycleBin(targetPaths: string[]): Promise<TrashMoveResult
       try {
         const lastLine = stdout.trim().split(/\r?\n/).pop() ?? '';
         const parsed = JSON.parse(lastLine) as {
-          moved?: string[];
-          failed?: Array<{ path: string; error: string }>;
+          moved?: string[] | string;
+          failed?: Array<{ path: string; error: string }> | { path: string; error: string };
         };
-        const moved = Array.isArray(parsed.moved) ? parsed.moved : [];
-        const failed = Array.isArray(parsed.failed) ? parsed.failed : [];
+        const moved = Array.isArray(parsed.moved)
+          ? parsed.moved
+          : typeof parsed.moved === 'string' && parsed.moved
+            ? [parsed.moved]
+            : [];
+        const failed = Array.isArray(parsed.failed)
+          ? parsed.failed
+          : parsed.failed && typeof parsed.failed === 'object'
+            ? [parsed.failed]
+            : [];
         resolve({ moved, failed });
       } catch {
         resolve({
@@ -235,16 +244,115 @@ function moveToMacTrash(targetPaths: string[]): Promise<TrashMoveResult> {
   });
 }
 
+function encodeTrashPath(originalPath: string): string {
+  return originalPath
+    .split('/')
+    .map((segment, idx) => (idx === 0 && segment === '' ? '' : encodeURIComponent(segment)))
+    .join('/');
+}
+
+function formatDeletionDate(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function copyRecursiveSync(src: string, dest: string): void {
+  const st = fs.lstatSync(src);
+  if (st.isSymbolicLink()) {
+    fs.symlinkSync(fs.readlinkSync(src), dest);
+    return;
+  }
+  if (st.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const name of fs.readdirSync(src)) {
+      copyRecursiveSync(path.join(src, name), path.join(dest, name));
+    }
+    return;
+  }
+  fs.copyFileSync(src, dest);
+}
+
+function removeRecursiveSync(targetPath: string): void {
+  fs.rmSync(targetPath, { recursive: true, force: true });
+}
+
+export function renameOrCopySync(
+  src: string,
+  dest: string,
+  renameFn: (from: string, to: string) => void = fs.renameSync,
+): void {
+  try {
+    renameFn(src, dest);
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
+    if (code !== 'EXDEV') throw err;
+    copyRecursiveSync(src, dest);
+    removeRecursiveSync(src);
+  }
+}
+
+function uniqueTrashName(filesDir: string, baseName: string): string {
+  const stamp = `${Date.now()}-${cryptoRandomSuffix()}`;
+  let candidate = `${stamp}_${baseName}`;
+  let n = 0;
+  while (fs.existsSync(path.join(filesDir, candidate))) {
+    n += 1;
+    candidate = `${stamp}_${n}_${baseName}`;
+  }
+  return candidate;
+}
+
+function cryptoRandomSuffix(): string {
+  return crypto.randomBytes(4).toString('hex');
+}
+
+export function defaultXdgTrashDir(homeDir = os.homedir()): string {
+  const xdgData = process.env.XDG_DATA_HOME?.trim();
+  if (xdgData) return path.join(xdgData, 'Trash');
+  return path.join(homeDir, '.local', 'share', 'Trash');
+}
+
+/**
+ * Move a path into a freedesktop.org trash directory, writing a matching
+ * `.trashinfo` file and avoiding same-millisecond name collisions.
+ */
+export function moveToXdgTrash(
+  targetPath: string,
+  opts: { trashDir?: string; now?: Date } = {},
+): { destPath: string; trashinfoPath: string; trashName: string } {
+  const trashDir = opts.trashDir ?? defaultXdgTrashDir();
+  const filesDir = path.join(trashDir, 'files');
+  const infoDir = path.join(trashDir, 'info');
+  fs.mkdirSync(filesDir, { recursive: true });
+  fs.mkdirSync(infoDir, { recursive: true });
+
+  const originalPath = path.resolve(targetPath);
+  const trashName = uniqueTrashName(filesDir, path.basename(originalPath));
+  const destPath = path.join(filesDir, trashName);
+  const trashinfoPath = path.join(infoDir, `${trashName}.trashinfo`);
+  const info = `[Trash Info]\nPath=${encodeTrashPath(originalPath)}\nDeletionDate=${formatDeletionDate(opts.now)}\n`;
+
+  fs.writeFileSync(trashinfoPath, info, { encoding: 'utf8', flag: 'wx' });
+  try {
+    renameOrCopySync(originalPath, destPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(trashinfoPath);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
+  return { destPath, trashinfoPath, trashName };
+}
+
 function moveToLinuxTrash(targetPaths: string[]): Promise<TrashMoveResult> {
   return new Promise((resolve) => {
     const moved: string[] = [];
     const failed: Array<{ path: string; error: string }> = [];
 
     const fallbackXdg = (p: string) => {
-      const filesDir = path.join(os.homedir(), '.local', 'share', 'Trash', 'files');
-      fs.mkdirSync(filesDir, { recursive: true });
-      const dest = path.join(filesDir, `${Date.now()}_${path.basename(p)}`);
-      fs.renameSync(p, dest);
+      moveToXdgTrash(p);
     };
 
     const next = (idx: number) => {

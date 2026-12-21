@@ -275,9 +275,11 @@ export default function App() {
           </div>
 
           <div className="px-2 text-[10px] text-slate-400 leading-relaxed">
-            Localhost only
+            {status?.loopbackOnly === false
+              ? t('Network bind', 'ネットワーク公開')
+              : t('Localhost only', 'ローカルホストのみ')}
             <br />
-            127.0.0.1
+            {status?.bindHost ?? '127.0.0.1'}
           </div>
         </aside>
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createAtlasService } from '../core/service.js';
 import { createAtlasApp } from './app.js';
+import { assertBindHostAllowed, isLoopbackBindHost } from './security.js';
 
 export interface StartServerOptions {
   port?: number;
@@ -11,6 +12,7 @@ export interface StartServerOptions {
   open?: boolean;
   noIndex?: boolean;
   allowCleanup?: boolean;
+  allowNonLoopback?: boolean;
   dbPath?: string;
 }
 
@@ -31,6 +33,8 @@ function openBrowser(url: string): void {
 export async function startServer(opts: StartServerOptions = {}): Promise<void> {
   const port = opts.port ?? 4321;
   const host = opts.host ?? '127.0.0.1';
+  const allowNonLoopback = Boolean(opts.allowNonLoopback);
+  assertBindHostAllowed(host, allowNonLoopback);
 
   const thisDir = path.dirname(fileURLToPath(import.meta.url));
   const webDistDir = path.resolve(thisDir, '../web');
@@ -40,7 +44,13 @@ export async function startServer(opts: StartServerOptions = {}): Promise<void> 
   });
 
   const allowCleanup = Boolean(opts.allowCleanup);
-  const { app } = createAtlasApp(service, { webDistDir, allowCleanup });
+  const { app } = createAtlasApp(service, {
+    webDistDir,
+    allowCleanup,
+    bindHost: host,
+    allowNonLoopback,
+  });
+  const bindLabel = isLoopbackBindHost(host) ? 'loopback only' : `network bind ${host}`;
   const modeLabel = allowCleanup ? 'Cleanup Enabled — OS Recycle Bin Only' : 'Read-Only';
 
   await new Promise<void>((resolve) => {
@@ -51,7 +61,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<void> 
         hostname: host,
       },
       (info) => {
-        console.log(`harness-atlas running (${modeLabel}) at http://${host}:${info.port}`);
+        console.log(`harness-atlas running (${modeLabel}, ${bindLabel}) at http://${host}:${info.port}`);
         console.log(`Cache DB: ${service.env.cacheDbPath}`);
         if (opts.open) openBrowser(`http://${host}:${info.port}`);
         resolve();

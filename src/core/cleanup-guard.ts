@@ -36,6 +36,56 @@ export type CleanupValidationResult =
       reason: string;
     };
 
+function realpathSafe(targetPath: string): string | undefined {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return undefined;
+  }
+}
+
+function isProtectedBasename(filePath: string): string | undefined {
+  const baseLower = path.basename(filePath).toLowerCase();
+  if (isSensitiveFile(filePath)) return `Protected credential/secret file: ${path.basename(filePath)}`;
+  if (PROTECTED_CONFIG_BASENAMES.has(baseLower)) {
+    return `Protected configuration file: ${path.basename(filePath)}`;
+  }
+  if (PROTECTED_DB_REGEX.test(baseLower)) {
+    return `Protected database file: ${path.basename(filePath)}`;
+  }
+  return undefined;
+}
+
+function findProtectedDescendant(dirPath: string): string | undefined {
+  const stack = [dirPath];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const full = path.join(cur, e.name);
+      const protectedReason = isProtectedBasename(full);
+      if (protectedReason) return `${protectedReason} (${full})`;
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) stack.push(full);
+    }
+  }
+  return undefined;
+}
+
+function escapesRootViaRealpath(targetPath: string, rootPath: string, isWin: boolean): boolean {
+  const realTarget = realpathSafe(targetPath);
+  const realRoot = realpathSafe(rootPath);
+  if (!realTarget || !realRoot) return true;
+  const norm = (p: string) => (isWin ? p.toLowerCase() : p);
+  const rel = path.relative(norm(realRoot), norm(realTarget));
+  return rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
 function countFilesSync(dirPath: string): { bytes: number; fileCount: number } {
   let bytes = 0;
   let fileCount = 0;
@@ -94,15 +144,9 @@ export function validateCleanupPath(
     return { ok: false, reason: 'Refusing to remove symbolic link' };
   }
 
-  const baseLower = path.basename(resolved).toLowerCase();
-  if (isSensitiveFile(resolved)) {
-    return { ok: false, reason: `Protected credential/secret file: ${path.basename(resolved)}` };
-  }
-  if (PROTECTED_CONFIG_BASENAMES.has(baseLower)) {
-    return { ok: false, reason: `Protected configuration file: ${path.basename(resolved)}` };
-  }
-  if (PROTECTED_DB_REGEX.test(baseLower)) {
-    return { ok: false, reason: `Protected database file: ${path.basename(resolved)}` };
+  const protectedSelf = isProtectedBasename(resolved);
+  if (protectedSelf) {
+    return { ok: false, reason: protectedSelf };
   }
 
   const isWin = env.platform === 'win32';
@@ -144,6 +188,23 @@ export function validateCleanupPath(
           ok: false,
           reason: `Protected runtime/extension path (${adapter.displayName})`,
         };
+      }
+
+      if (escapesRootViaRealpath(resolved, rule.rootPath, isWin)) {
+        return {
+          ok: false,
+          reason: 'Refusing path whose real location escapes the harness root (symlink or reparse point)',
+        };
+      }
+
+      if (st.isDirectory()) {
+        const nested = findProtectedDescendant(resolved);
+        if (nested) {
+          return {
+            ok: false,
+            reason: `Directory contains ${nested}`,
+          };
+        }
       }
 
       const sizeInfo = st.isDirectory()

@@ -103,6 +103,7 @@ program
   .option('--no-prompt', 'Skip interactive browser launch prompt')
   .option('-p, --port <number>', 'Web UI port if launched', '4321')
   .option('--host <host>', 'Web UI bind host if launched', '127.0.0.1')
+  .option('--allow-non-loopback', 'Allow binding the Web UI to a non-loopback address')
   .option('--json', 'Output JSON (implies --no-prompt)')
   .action(async (opts, cmd) => {
     const dbPath = getDbPath(cmd);
@@ -122,14 +123,20 @@ program
         if (choice !== 'cancel') {
           launched = true;
           service.close();
-          await startServer({
-            port: Number(opts.port),
-            host: String(opts.host),
-            open: true,
-            noIndex: true,
-            allowCleanup: choice === 'cleanup',
-            dbPath,
-          });
+          try {
+            await startServer({
+              port: Number(opts.port),
+              host: String(opts.host),
+              open: true,
+              noIndex: true,
+              allowCleanup: choice === 'cleanup',
+              allowNonLoopback: Boolean(opts.allowNonLoopback),
+              dbPath,
+            });
+          } catch (err) {
+            console.error(err instanceof Error ? err.message : String(err));
+            process.exitCode = 1;
+          }
         }
       } else {
         console.log(pc.dim('\nTip: run `hatlas serve --open` (Read-Only) or `hatlas serve --open --allow-cleanup`.'));
@@ -143,19 +150,26 @@ program
   .command('serve')
   .description('Start local Web UI server (Read-Only by default, loopback only)')
   .option('-p, --port <number>', 'Port to listen on', '4321')
-  .option('--host <host>', 'Bind host', '127.0.0.1')
+  .option('--host <host>', 'Bind host (loopback only unless --allow-non-loopback)', '127.0.0.1')
+  .option('--allow-non-loopback', 'Allow binding to a non-loopback address (exposes histories on the network)')
   .option('--open', 'Open browser automatically')
   .option('--allow-cleanup', 'Enable moving selected items to the OS Recycle Bin from the Web UI')
   .option('--no-index', 'Skip background indexing on startup')
   .action(async (opts, cmd) => {
-    await startServer({
-      port: Number(opts.port),
-      host: String(opts.host),
-      open: Boolean(opts.open),
-      noIndex: opts.index === false,
-      allowCleanup: Boolean(opts.allowCleanup),
-      dbPath: getDbPath(cmd),
-    });
+    try {
+      await startServer({
+        port: Number(opts.port),
+        host: String(opts.host),
+        open: Boolean(opts.open),
+        noIndex: opts.index === false,
+        allowCleanup: Boolean(opts.allowCleanup),
+        allowNonLoopback: Boolean(opts.allowNonLoopback),
+        dbPath: getDbPath(cmd),
+      });
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
   });
 
 program

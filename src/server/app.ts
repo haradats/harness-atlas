@@ -3,6 +3,20 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import type { AtlasService } from '../core/service.js';
 import type { HarnessId } from '../core/types.js';
+import {
+  CSRF_HEADER,
+  createCsrfToken,
+  hostnameFromRequestUrl,
+  injectCsrfMeta,
+  isAllowedOrigin,
+  isAllowedRequestHost,
+  isJsonContentType,
+  isPathInsideDir,
+  isSafeFetchSite,
+  parseHostHeader,
+  tokensEqual,
+  type BindSecurityOptions,
+} from './security.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -42,17 +56,73 @@ function parseNumberParam(raw?: string): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+export interface CreateAtlasAppOptions {
+  webDistDir?: string;
+  allowCleanup?: boolean;
+  bindHost?: string;
+  allowNonLoopback?: boolean;
+  csrfToken?: string;
+}
+
 /**
  * Thin Hono HTTP layer delegating all operations to AtlasService.
  */
 export function createAtlasApp(
   service: AtlasService,
-  opts: { webDistDir?: string; allowCleanup?: boolean } = {},
-): { app: Hono } {
+  opts: CreateAtlasAppOptions = {},
+): { app: Hono; csrfToken: string } {
   const app = new Hono();
   const allowCleanup = Boolean(opts.allowCleanup);
+  const bindHost = opts.bindHost ?? '127.0.0.1';
+  const loopbackOnly = !opts.allowNonLoopback;
+  const csrfToken = opts.csrfToken ?? createCsrfToken();
+  const bindOpts: BindSecurityOptions = { bindHost, loopbackOnly };
 
-  app.get('/api/status', (c) => c.json({ ...service.getStatus(), allowCleanup }));
+  const statusPayload = () => ({
+    ...service.getStatus(),
+    allowCleanup,
+    csrfToken,
+    bindHost,
+    loopbackOnly,
+  });
+
+  app.use('*', async (c, next) => {
+    const headerHost = parseHostHeader(c.req.header('host'));
+    const hostname = headerHost ?? hostnameFromRequestUrl(c.req.url);
+    if (!isAllowedRequestHost(hostname, bindOpts)) {
+      return c.json({ error: 'Rejected request with non-loopback Host header' }, 403);
+    }
+    await next();
+  });
+
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS') {
+      await next();
+      return;
+    }
+
+    if (!isJsonContentType(c.req.header('content-type'))) {
+      return c.json({ error: 'Mutating requests require Content-Type: application/json' }, 415);
+    }
+
+    const origin = c.req.header('origin');
+    if (origin && !isAllowedOrigin(origin, bindOpts)) {
+      return c.json({ error: 'Rejected cross-origin request' }, 403);
+    }
+
+    if (!isSafeFetchSite(c.req.header('sec-fetch-site'))) {
+      return c.json({ error: 'Rejected cross-site request' }, 403);
+    }
+
+    const provided = c.req.header(CSRF_HEADER) ?? '';
+    if (!tokensEqual(provided, csrfToken)) {
+      return c.json({ error: 'Missing or invalid CSRF token' }, 403);
+    }
+
+    await next();
+  });
+
+  app.get('/api/status', (c) => c.json(statusPayload()));
 
   app.get('/api/overview', async (c) => {
     const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
@@ -182,7 +252,11 @@ export function createAtlasApp(
     } catch {
       // empty body is fine
     }
-    return c.json(await service.reindex({ force }));
+    const result = await service.reindex({ force });
+    return c.json({
+      ...result,
+      status: { ...result.status, allowCleanup, csrfToken, bindHost, loopbackOnly },
+    });
   });
 
   // Guided Safe Cleanup & Markdown Export
@@ -248,9 +322,16 @@ export function createAtlasApp(
       const candidate = safeRel ? path.join(webDistDir, safeRel) : path.join(webDistDir, 'index.html');
       const resolved = path.resolve(candidate);
 
-      if (resolved.startsWith(webDistDir) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+      if (isPathInsideDir(webDistDir, resolved) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
         const ext = path.extname(resolved).toLowerCase();
         const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
+        if (ext === '.html') {
+          const html = injectCsrfMeta(fs.readFileSync(resolved, 'utf8'), csrfToken);
+          return new Response(html, {
+            status: 200,
+            headers: { 'Content-Type': mime },
+          });
+        }
         return new Response(fs.readFileSync(resolved), {
           status: 200,
           headers: { 'Content-Type': mime },
@@ -259,7 +340,8 @@ export function createAtlasApp(
 
       const indexHtml = path.join(webDistDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
-        return new Response(fs.readFileSync(indexHtml), {
+        const html = injectCsrfMeta(fs.readFileSync(indexHtml, 'utf8'), csrfToken);
+        return new Response(html, {
           status: 200,
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
         });
@@ -272,5 +354,5 @@ export function createAtlasApp(
     );
   }
 
-  return { app };
+  return { app, csrfToken };
 }

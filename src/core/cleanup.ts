@@ -7,7 +7,7 @@ import { measureDirSafe, validateCleanupPath } from './cleanup-guard.js';
 import { categorySafety } from './disk-scanner.js';
 import { exportSessionToFile } from './exporter.js';
 import type { AtlasIndexDb } from './index-db.js';
-import type { PathEnv } from './paths.js';
+import { claudeConfigRoot, codexHomeRoot, type PathEnv } from './paths.js';
 import type { TrashMover } from './trash.js';
 import type {
   CleanupBlockedItem,
@@ -149,8 +149,8 @@ export function discoverCleanupCandidates(
   env: PathEnv,
 ): CleanupCandidate[] {
   const home = env.homeDir;
-  const claudeRoot = path.join(home, '.claude');
-  const codexRoot = path.join(home, '.codex');
+  const claudeRoot = claudeConfigRoot(env);
+  const codexRoot = codexHomeRoot(env);
   const agyDesktop = path.join(home, '.gemini', 'antigravity');
   const agyCli = path.join(home, '.gemini', 'antigravity-cli');
   const geminiRoot = path.join(home, '.gemini');
