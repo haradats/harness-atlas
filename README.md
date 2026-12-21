@@ -10,6 +10,14 @@ A local-first Web UI and CLI to browse, cross-search, project-link, audit disk u
 - **Loopback-only**: Binds to `127.0.0.1:4321` by default. Non-loopback `--host` values are rejected unless you pass `--allow-non-loopback`.
 - **Bilingual UI**: English default with one-click `EN / JA` toggle.
 
+## Preview
+
+Read-Only Web UI on `127.0.0.1`, using a synthetic home (sample projects only).
+
+![Sessions view in Read-Only mode, listing sample chats from Claude Code, Codex, Cursor, Gemini CLI, Antigravity, and Hermes](docs/screenshots/sessions.png)
+
+![Disk Usage view summarizing storage, reclaimable cache, and retention for the same sample home](docs/screenshots/disk-usage.png)
+
 ## Quick Start
 
 Requires Node.js 22.5.0 or newer.
