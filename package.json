@@ -10,10 +10,18 @@
     "harness-atlas": "./dist/cli/index.js",
     "hatlas": "./dist/cli/index.js"
   },
+  "files": [
+    "dist",
+    "scripts/prepare.js",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
   "scripts": {
     "build:server": "tsc -p tsconfig.json",
     "build:web": "vite build",
     "build": "npm run build:server && npm run build:web",
+    "prepare": "node scripts/prepare.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
     "start": "node dist/cli/index.js serve",

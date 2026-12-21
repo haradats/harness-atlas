@@ -1,4 +1,19 @@
 #!/usr/bin/env node
+
+function assertSupportedNode(): void {
+  const [majorRaw, minorRaw] = process.versions.node.split('.');
+  const major = Number(majorRaw);
+  const minor = Number(minorRaw);
+  if (!Number.isFinite(major) || major < 22 || (major === 22 && minor < 5)) {
+    console.error(
+      `harness-atlas requires Node.js 22.5.0 or newer (built-in node:sqlite). Current version: ${process.versions.node}`,
+    );
+    process.exit(1);
+  }
+}
+
+assertSupportedNode();
+
 // Suppress only Node.js v22's ExperimentalWarning for built-in node:sqlite
 // before dynamically loading modules that import node:sqlite.
 const originalEmitWarning = process.emitWarning.bind(process);

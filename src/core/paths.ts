@@ -7,6 +7,29 @@ export interface PathEnv {
   localAppDataDir: string;
   cacheDbPath: string;
   platform: NodeJS.Platform;
+  /** Claude Code config root (`CLAUDE_CONFIG_DIR` or `<home>/.claude`). */
+  claudeConfigDir?: string;
+  /** Codex CLI home (`CODEX_HOME` or `<home>/.codex`). */
+  codexHome?: string;
+}
+
+export function claudeConfigRoot(env: PathEnv): string {
+  return env.claudeConfigDir ?? path.join(env.homeDir, '.claude');
+}
+
+export function codexHomeRoot(env: PathEnv): string {
+  return env.codexHome ?? path.join(env.homeDir, '.codex');
+}
+
+function resolveHarnessRoot(
+  override: string | undefined,
+  envValue: string | undefined,
+  fallback: string,
+  honorProcessEnv: boolean,
+): string {
+  if (override && override.trim()) return path.resolve(override.trim());
+  if (honorProcessEnv && envValue && envValue.trim()) return path.resolve(envValue.trim());
+  return fallback;
 }
 
 export function resolvePathEnv(overrides: Partial<PathEnv> = {}): PathEnv {
@@ -42,12 +65,32 @@ export function resolvePathEnv(overrides: Partial<PathEnv> = {}): PathEnv {
     process.env.HARNESS_ATLAS_DB ??
     path.join(defaultCacheDir, 'index.sqlite');
 
+  // Tests pass homeDir explicitly; demo isolation uses HARNESS_ATLAS_HOME.
+  // Honor CLAUDE_CONFIG_DIR / CODEX_HOME only for a real user home.
+  const honorHarnessEnv =
+    overrides.homeDir === undefined && !process.env.HARNESS_ATLAS_HOME;
+
+  const claudeConfigDir = resolveHarnessRoot(
+    overrides.claudeConfigDir,
+    process.env.CLAUDE_CONFIG_DIR,
+    path.join(homeDir, '.claude'),
+    honorHarnessEnv,
+  );
+  const codexHome = resolveHarnessRoot(
+    overrides.codexHome,
+    process.env.CODEX_HOME,
+    path.join(homeDir, '.codex'),
+    honorHarnessEnv,
+  );
+
   return {
     homeDir,
     appDataDir,
     localAppDataDir,
     cacheDbPath,
     platform,
+    claudeConfigDir,
+    codexHome,
   };
 }
 

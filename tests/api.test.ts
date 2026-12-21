@@ -64,10 +64,20 @@ describe('Hono HTTP API', () => {
       },
       trashMover: mockTrash,
     });
-    const { app } = createAtlasApp(service);
+    const { app, csrfToken } = createAtlasApp(service);
+    const mutateHeaders = {
+      'Content-Type': 'application/json',
+      'X-Harness-Atlas-Token': csrfToken,
+      Origin: 'http://127.0.0.1',
+      'Sec-Fetch-Site': 'same-origin',
+    };
 
     try {
-      const reindexRes = await app.request('/api/reindex', { method: 'POST' });
+      const reindexRes = await app.request('/api/reindex', {
+        method: 'POST',
+        headers: mutateHeaders,
+        body: JSON.stringify({ force: false }),
+      });
       expect(reindexRes.status).toBe(200);
 
       const statusRes = await app.request('/api/status');
@@ -162,7 +172,7 @@ describe('Hono HTTP API', () => {
 
       const planRes = await app.request('/api/cleanup/plan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: mutateHeaders,
         body: JSON.stringify({ candidateIds: ['dir:claude:logs'] }),
       });
       expect(planRes.status).toBe(200);
@@ -172,17 +182,20 @@ describe('Hono HTTP API', () => {
       // Default Read-Only mode MUST block cleanup execution with 403
       const blockedExecRes = await app.request('/api/cleanup/execute', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: mutateHeaders,
         body: JSON.stringify({ candidateIds: ['dir:claude:logs'] }),
       });
       expect(blockedExecRes.status).toBe(403);
       expect(movedLog).toHaveLength(0);
 
       // Opt-in allowCleanup mode allows execution through mock trash
-      const { app: cleanupApp } = createAtlasApp(service, { allowCleanup: true });
+      const { app: cleanupApp, csrfToken: cleanupToken } = createAtlasApp(service, { allowCleanup: true });
       const execRes = await cleanupApp.request('/api/cleanup/execute', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          ...mutateHeaders,
+          'X-Harness-Atlas-Token': cleanupToken,
+        },
         body: JSON.stringify({ candidateIds: ['dir:claude:logs'] }),
       });
       expect(execRes.status).toBe(200);

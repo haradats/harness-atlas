@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PathEnv } from '../core/paths.js';
-import { normalizeProjectIdentity, projectIdentityFromSlug } from '../core/paths.js';
+import { claudeConfigRoot, normalizeProjectIdentity, projectIdentityFromSlug } from '../core/paths.js';
 import type {
   AdapterWarning,
   DiskCategory,
@@ -37,7 +37,7 @@ function classifyClaudePath(rel: string): DiskCategory {
 }
 
 function readClaudeRetentionDays(env: PathEnv): { days: number; fromSettings: boolean; configPath: string } {
-  const configPath = path.join(env.homeDir, '.claude', 'settings.json');
+  const configPath = path.join(claudeConfigRoot(env), 'settings.json');
   if (fs.existsSync(configPath)) {
     try {
       const parsed = safeJsonParse<Record<string, unknown>>(fs.readFileSync(configPath, 'utf8'));
@@ -57,7 +57,7 @@ export class ClaudeAdapter implements HarnessAdapter {
   readonly displayName = 'Claude Code';
 
   detect(env: PathEnv): HarnessDetection {
-    const root = path.join(env.homeDir, '.claude');
+    const root = claudeConfigRoot(env);
     const exists = fs.existsSync(root);
     return {
       id: this.id,
@@ -91,7 +91,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       displayName: this.displayName,
       rules: [
         {
-          rootPath: path.join(env.homeDir, '.claude'),
+          rootPath: claudeConfigRoot(env),
           label: '~/.claude',
           classify: (rel) => classifyClaudePath(rel),
         },
@@ -100,7 +100,7 @@ export class ClaudeAdapter implements HarnessAdapter {
   }
 
   async scanSources(env: PathEnv, warnings: AdapterWarning[]): Promise<SourceDescriptor[]> {
-    const projectsDir = path.join(env.homeDir, '.claude', 'projects');
+    const projectsDir = path.join(claudeConfigRoot(env), 'projects');
     if (!fs.existsSync(projectsDir)) return [];
 
     const sources: SourceDescriptor[] = [];

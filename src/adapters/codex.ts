@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PathEnv } from '../core/paths.js';
-import { normalizeProjectIdentity } from '../core/paths.js';
+import { codexHomeRoot, normalizeProjectIdentity } from '../core/paths.js';
 import { sqliteGetColumns, sqliteTableExists, withReadOnlySqlite } from '../core/sqlite-reader.js';
 import type {
   AdapterWarning,
@@ -205,7 +205,7 @@ export class CodexAdapter implements HarnessAdapter {
   readonly displayName = 'Codex CLI';
 
   detect(env: PathEnv): HarnessDetection {
-    const root = path.join(env.homeDir, '.codex');
+    const root = codexHomeRoot(env);
     const exists = fs.existsSync(root);
     return {
       id: this.id,
@@ -237,7 +237,7 @@ export class CodexAdapter implements HarnessAdapter {
       displayName: this.displayName,
       rules: [
         {
-          rootPath: path.join(env.homeDir, '.codex'),
+          rootPath: codexHomeRoot(env),
           label: '~/.codex',
           classify: (rel) => classifyCodexPath(rel),
         },
@@ -246,7 +246,7 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async scanSources(env: PathEnv): Promise<SourceDescriptor[]> {
-    const root = path.join(env.homeDir, '.codex');
+    const root = codexHomeRoot(env);
     if (!fs.existsSync(root)) return [];
 
     const sources: SourceDescriptor[] = [];
