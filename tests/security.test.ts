@@ -188,7 +188,9 @@ describe('Security guards', () => {
     const info = fs.readFileSync(moved1.trashinfoPath, 'utf8');
     expect(info).toContain('[Trash Info]');
     expect(info).toContain('DeletionDate=2026-12-21T12:00:00');
-    expect(info).toContain(`Path=${first}`);
+    const pathLine = info.split(/\r?\n/).find((line) => line.startsWith('Path='));
+    expect(pathLine).toBeDefined();
+    expect(decodeURIComponent(pathLine!.slice('Path='.length))).toBe(path.resolve(first));
 
     const secondDir = path.join(root, 'src2');
     fs.mkdirSync(secondDir, { recursive: true });
